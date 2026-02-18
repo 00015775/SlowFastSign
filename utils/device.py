@@ -2,21 +2,34 @@ import os
 import pdb
 import torch
 import torch.nn as nn
-
+# python=3.8
+# pip install torch==1.13.0
+# pip install 'fvcore<0.1.7'
+# pip install torchvision==0.14.0
 
 class GpuDataParallel(object):
     def __init__(self):
         self.gpu_list = []
         self.output_device = None
 
+    # def set_device(self, device):
+    #     if torch.backends.mps.is_available():
+    #         self.output_device = torch.device("mps")
+    #     else:
+    #         self.output_device = torch.device("cpu")
+
     def set_device(self, device):
-        device = str(device)
-        if device != 'None':
-            self.gpu_list = [i for i in range(len(device.split(',')))]
-            os.environ["CUDA_VISIBLE_DEVICES"] = device
-            output_device = self.gpu_list[0]
-            self.occupy_gpu(self.gpu_list)
-        self.output_device = output_device if len(self.gpu_list) > 0 else "cpu"
+        self.gpu_list = []
+        self.output_device = "cpu"
+
+    # def set_device(self, device):
+    #     device = str(device)
+    #     if device != 'None':
+    #         self.gpu_list = [i for i in range(len(device.split(',')))]
+    #         os.environ["CUDA_VISIBLE_DEVICES"] = device
+    #         output_device = self.gpu_list[0]
+    #         self.occupy_gpu(self.gpu_list)
+    #     self.output_device = output_device if len(self.gpu_list) > 0 else "cpu"
 
     def model_to_device(self, model):
         # model = convert_model(model)
@@ -46,12 +59,15 @@ class GpuDataParallel(object):
         return loss.to(self.output_device)
 
     def occupy_gpu(self, gpus=None):
-        """
-            make program appear on nvidia-smi.
-        """
-        if len(gpus) == 0:
-            torch.zeros(1).cuda()
-        else:
-            gpus = [gpus] if isinstance(gpus, int) else list(gpus)
-            for g in gpus:
-                torch.zeros(1).cuda(g)
+        pass  # Do nothing on macOS M
+
+    # def occupy_gpu(self, gpus=None):
+    #     """
+    #         make program appear on nvidia-smi.
+    #     """
+    #     if len(gpus) == 0:
+    #         torch.zeros(1).cuda()
+    #     else:
+    #         gpus = [gpus] if isinstance(gpus, int) else list(gpus)
+    #         for g in gpus:
+    #             torch.zeros(1).cuda(g)

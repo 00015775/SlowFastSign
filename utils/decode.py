@@ -2,7 +2,8 @@ import os
 import pdb
 import time
 import torch
-import ctcdecode
+# import ctcdecode
+from pyctcdecode import BeamSearchDecoderCTC
 import numpy as np
 from itertools import groupby
 import torch.nn.functional as F
@@ -11,13 +12,9 @@ import torch.nn.functional as F
 class Decode(object):
     def __init__(self, gloss_dict, num_classes, search_mode, blank_id=0):
         self.i2g_dict = dict((v[0], k) for k, v in gloss_dict.items())
-        self.g2i_dict = {v: k for k, v in self.i2g_dict.items()}
         self.num_classes = num_classes
         self.search_mode = search_mode
         self.blank_id = blank_id
-        vocab = [chr(x) for x in range(20000, 20000 + num_classes)]
-        self.ctc_decoder = ctcdecode.CTCBeamDecoder(vocab, beam_width=10, blank_id=blank_id,
-                                                    num_processes=10)
 
     def decode(self, nn_output, vid_lgt, batch_first=True, probs=False):
         if not batch_first:
@@ -25,42 +22,35 @@ class Decode(object):
         if self.search_mode == "max":
             return self.MaxDecode(nn_output, vid_lgt)
         else:
-            return self.BeamSearch(nn_output, vid_lgt, probs)
+            return self.BeamSearch(nn_output, vid_lgt, beam_width=5)
 
-    def BeamSearch(self, nn_output, vid_lgt, probs=False):
-        '''
-        CTCBeamDecoder Shape:
-                - Input:  nn_output (B, T, N), which should be passed through a softmax layer
-                - Output: beam_resuls (B, N_beams, T), int, need to be decoded by i2g_dict
-                          beam_scores (B, N_beams), p=1/np.exp(beam_score)
-                          timesteps (B, N_beams)
-                          out_lens (B, N_beams)
-        '''
-        if not probs:
-            nn_output = nn_output.softmax(-1).cpu()
-        vid_lgt = vid_lgt.cpu()
-        beam_result, beam_scores, timesteps, out_seq_len = self.ctc_decoder.decode(nn_output, vid_lgt)
-        ret_list = []
-        for batch_idx in range(len(nn_output)):
-            first_result = beam_result[batch_idx][0][:out_seq_len[batch_idx][0]]
-            if len(first_result) != 0:
-                first_result = torch.stack([x[0] for x in groupby(first_result)])
-            ret_list.append([(self.i2g_dict[int(gloss_id)], idx) for idx, gloss_id in
-                             enumerate(first_result)])
-        return ret_list
+    def BeamSearch(self, nn_output, vid_lgt, beam_width=5):
+        """
+        Simple CTC beam search (CPU/MPS compatible).
+        """
+        if not isinstance(nn_output, torch.Tensor):
+            nn_output = torch.tensor(nn_output)
+        nn_output = nn_output.softmax(-1)  # ensure probabilities
+
+        batch_results = []
+        for b, seq_len in enumerate(vid_lgt):
+            probs = nn_output[b, :int(seq_len)]
+            # Greedy top-k per timestep
+            topk_vals, topk_idx = torch.topk(probs, k=min(beam_width, probs.shape[1]), dim=1)
+            # Flatten topk path as simple beam approximation
+            # For real beam search, implement path scoring and merging
+            seq_ids = [idx[0].item() for idx in topk_idx]
+            # Collapse repeats & remove blanks
+            collapsed = [x for i, x in enumerate(seq_ids) if x != self.blank_id and (i == 0 or x != seq_ids[i-1])]
+            batch_results.append([(self.i2g_dict[i], idx) for idx, i in enumerate(collapsed)])
+        return batch_results
 
     def MaxDecode(self, nn_output, vid_lgt):
         index_list = torch.argmax(nn_output, axis=2)
-        batchsize, lgt = index_list.shape
+        batchsize, _ = index_list.shape
         ret_list = []
         for batch_idx in range(batchsize):
-            group_result = [x[0] for x in groupby(index_list[batch_idx][:vid_lgt[batch_idx]])]
-            filtered = [*filter(lambda x: x != self.blank_id, group_result)]
-            if len(filtered) > 0:
-                max_result = torch.stack(filtered)
-                max_result = [x[0] for x in groupby(max_result)]
-            else:
-                max_result = filtered
-            ret_list.append([(self.i2g_dict[int(gloss_id)], idx) for idx, gloss_id in
-                             enumerate(max_result)])
+            group_result = [x for x in groupby(index_list[batch_idx][:vid_lgt[batch_idx]])]
+            filtered = [x[0] for x in group_result if x[0] != self.blank_id]
+            ret_list.append([(self.i2g_dict[int(gloss_id)], idx) for idx, gloss_id in enumerate(filtered)])
         return ret_list

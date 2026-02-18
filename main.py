@@ -165,16 +165,12 @@ class Processor():
         return model, optimizer
 
     def model_to_device(self, model):
-        model = model.to(self.device.output_device)
-        if len(self.device.gpu_list) > 1:
-            raise ValueError("AMP equipped with DataParallel has to manually write autocast() for each forward function, you can choose to do this by yourself")
-            # model.conv2d = nn.DataParallel(model.conv2d, device_ids=self.device.gpu_list, output_device=self.device.output_device)
-            # model = convert_model(model)
-        model.cuda()
+        device = torch.device('mps' if torch.backends.mps.is_available() else 'cpu')
+        model = model.to(device)
         return model
 
     def load_model_weights(self, model, weight_path):
-        state_dict = torch.load(weight_path)
+        state_dict = torch.load(weight_path, map_location='cpu')
         if len(self.arg.ignore_weights):
             for w in self.arg.ignore_weights:
                 if state_dict.pop(w, None) is not None:
@@ -238,9 +234,9 @@ class Processor():
             batch_size=self.arg.batch_size if mode == "train" else self.arg.test_batch_size,
             shuffle=train_flag,
             drop_last=train_flag,
-            num_workers=self.arg.num_worker,  # if train_flag else 0
+            num_workers=0,  # was self.arg.num_worker — MPS doesn't support multiprocessing
             collate_fn=self.feeder.collate_fn,
-            pin_memory=True,
+            pin_memory=False,  # also set this to False — pin_memory doesn't work with MPS
             worker_init_fn=self.init_fn,
         )
 
